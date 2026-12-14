@@ -85,6 +85,8 @@ jobs:
           COPERNICUS_CLIENT_SECRET: ${{ secrets.COPERNICUS_CLIENT_SECRET }}
           MODERATION: ${{ vars.MODERATION || 'true' }}
           FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '7860' }}
+          SPECIALIST_TIMEOUT_S: ${{ vars.SPECIALIST_TIMEOUT_S || '30' }}
+          TOOL_CACHE_TTL_S: ${{ vars.TOOL_CACHE_TTL_S || '300' }}
         run: uv run python -m evals.run_evals --set smoke --runs 2 --no-langfuse --no-pinecone
       - name: Gate
         if: steps.changed.outputs.agent == 'true'
