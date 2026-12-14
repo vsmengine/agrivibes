@@ -80,7 +80,11 @@ jobs:
         if: steps.changed.outputs.agent == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          PINECONE_API_KEY: unused
+          PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY || 'unused' }}
+          COPERNICUS_CLIENT_ID: ${{ secrets.COPERNICUS_CLIENT_ID }}
+          COPERNICUS_CLIENT_SECRET: ${{ secrets.COPERNICUS_CLIENT_SECRET }}
+          MODERATION: ${{ vars.MODERATION || 'true' }}
+          FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '7860' }}
         run: uv run python -m evals.run_evals --set smoke --runs 2 --no-langfuse --no-pinecone
       - name: Gate
         if: steps.changed.outputs.agent == 'true'
