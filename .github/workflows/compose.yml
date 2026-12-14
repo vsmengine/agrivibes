@@ -18,3 +18,22 @@ jobs:
       - run: cp .env.example .env
       - run: docker compose config --quiet
       - run: docker compose build
+      # Start the services that need no real credentials and wait for their health checks. This is the check that
+      # catches a service that builds but crashes at startup (for example fieldsat without its Copernicus keys).
+      # The backend and frontend are left out: the backend validates its Pinecone key at startup, so a placeholder fails.
+      - name: Start fieldsat and market-mcp
+        run: |
+          printf '%s\n' \
+            'OPENAI_API_KEY=sk-ci-placeholder' \
+            'PINECONE_API_KEY=ci-placeholder' \
+            'COPERNICUS_CLIENT_ID=ci-placeholder' \
+            'COPERNICUS_CLIENT_SECRET=ci-placeholder' > .env
+          docker compose up -d --wait --wait-timeout 180 fieldsat market-mcp
+      - name: Show logs when the start fails
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 60
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
