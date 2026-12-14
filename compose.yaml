@@ -6,15 +6,26 @@ services:
     env_file: .env
     restart: unless-stopped
 
+  # Made-up rice prices over MCP (Extension Sprint, Case 1). No ports and no secrets: only the backend reaches it.
+  market-mcp:
+    build: ./market-mcp
+    restart: unless-stopped
+
   backend:
     build: ./backend
     env_file: .env
     environment:
       FIELDSAT_URL: http://fieldsat:8001/mcp
+      MARKET_URL: http://market-mcp:8002/mcp
       LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-production}
     depends_on:
       fieldsat:
         condition: service_healthy
+      # Wait for the market server so the backend loads its tools at startup, but never be blocked by it:
+      # with required: false a market server that fails its health check only produces a warning.
+      market-mcp:
+        condition: service_healthy
+        required: false
     restart: unless-stopped
     ports:
       - "8000:8000"
