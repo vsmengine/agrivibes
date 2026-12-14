@@ -609,3 +609,33 @@ The answer arrives in about 8 to 10 seconds, not 20, and `missing` names the spe
 uv run pytest tests/test_timeouts.py tests/test_missing.py tests/test_tool_cache.py tests/test_eval_checks.py
 SPECIALIST_TIMEOUT_S=8 uv run python -m evals.run_evals --set case2 --runs 3   # needs OPENAI_API_KEY
 ```
+
+## Extension Sprint · Case 1: the fifth specialist
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `MARKET_URL` | `http://127.0.0.1:8002/mcp` | The market MCP server (`../market-mcp`, made-up rice prices). Compose sets it to `http://market-mcp:8002/mcp`. |
+
+The market server is **optional**. If it cannot be reached when the app starts, the app logs a warning and starts anyway.
+`ask_market_agent` then answers "Price information is unavailable right now" without asking a model, so no price can be
+invented. A server that stops *after* startup makes the lookup fail and `missing` names `market`; it works again when the
+server returns, without a restart. Only a server that was down at startup needs a backend restart.
+
+**Routing.** A price question calls `ask_market_agent` only and needs no field. "Sell or wait" calls `save_requirements`,
+then `ask_market_agent` and `ask_weather_agent`, then `ask_advisory_agent`. Every other question routes as before. The
+Market Agent's report is in `findings["market"]`, as `{"summary": ..., "data": {"results": [...]}}`.
+
+**Try it locally.**
+
+```bash
+cd ../market-mcp && uv run python -m market_mcp --transport http --port 8002
+cd ../backend && uv run fastapi dev
+```
+
+**Test it.**
+
+```bash
+uv run pytest tests/test_market_agent.py tests/test_market_routing.py tests/test_market_evals.py
+uv run python -m evals.run_evals --set case1 --runs 3   # needs OPENAI_API_KEY
+```
+

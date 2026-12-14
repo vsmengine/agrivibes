@@ -1,8 +1,9 @@
 """What an eval runs: the real agents and the real model, in a frozen world (Lesson 3).
 
 "Freeze the world, vary the model": FieldSat is the in-process fake from tests/fakes.py, with fixed numbers and
-the POOR, SAT-FAIL, INJECT, WEATHER-FAIL and SLOW fields. When a score changes, the cause is the model or the prompt,
-not the data. The specialist time limit and the tool cache are the production ones.
+the POOR, SAT-FAIL, INJECT, WEATHER-FAIL and SLOW fields, and so is the market server (Case 1), with the same
+12 prices as market-mcp and the variety Suwandel as its outage. When a score changes, the cause is the model or the
+prompt, not the data. The specialist time limit and the tool cache are the production ones.
 The knowledge base is Pinecone when available, or an empty in-memory store (CI's smoke set doesn't need it).
 """
 
@@ -17,6 +18,7 @@ from langgraph.store.memory import InMemoryStore
 from agrivibe.agents.advisory import build_advisory_agent
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
+from agrivibe.agents.market import build_market_agent
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.config import Settings
@@ -29,7 +31,7 @@ from agrivibe.core.guardrails import (
 )
 from agrivibe.core.llm import create_chat_model
 from agrivibe.service.chatting import ChatService
-from tests.fakes import FakeVectorStore, load_fake_fieldsat
+from tests.fakes import FakeVectorStore, load_fake_fieldsat, load_fake_market
 
 GOLDEN = Path(__file__).parent / "golden.jsonl"
 MAX_STEPS = 10  # orchestrator tool calls in one turn
@@ -60,6 +62,7 @@ async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
     """The production agent graph with the real model and production guardrails, in the frozen world."""
     model = create_chat_model(settings)
     fieldsat = await load_fake_fieldsat(slow_seconds=settings.specialist_timeout_s + SLOW_MARGIN_S)
+    market = await load_fake_market()
     if use_pinecone:
         from agrivibe.db.vectorstore import create_vector_store
 
@@ -81,7 +84,8 @@ async def build_service(settings: Settings, use_pinecone: bool) -> ChatService:
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         guardrails=orchestrator_guardrails(settings, moderate),
-        timeout_s=settings.specialist_timeout_s
+        timeout_s=settings.specialist_timeout_s,
+        market_agent=build_market_agent(model, market, guards),
     )
     return ChatService(orchestrator)
 
