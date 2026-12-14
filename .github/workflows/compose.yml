@@ -13,22 +13,38 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Every key comes from GitHub Actions secrets (settings come from repository variables), never from a committed
+    # .env file. Where a secret is not set, for example on pull requests from forks, a placeholder is used so the
+    # build and the start check still run.
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'sk-ci-placeholder' }}
+      PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY || 'ci-placeholder' }}
+      COPERNICUS_CLIENT_ID: ${{ secrets.COPERNICUS_CLIENT_ID || 'ci-placeholder' }}
+      COPERNICUS_CLIENT_SECRET: ${{ secrets.COPERNICUS_CLIENT_SECRET || 'ci-placeholder' }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL || 'https://cloud.langfuse.com' }}
+      MODERATION: ${{ vars.MODERATION || 'true' }}
+      FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '7860' }}
+      SPECIALIST_TIMEOUT_S: ${{ vars.SPECIALIST_TIMEOUT_S || '30' }}
+      TOOL_CACHE_TTL_S: ${{ vars.TOOL_CACHE_TTL_S || '300' }}
     steps:
       - uses: actions/checkout@v7
-      - run: cp .env.example .env
+      # compose.yaml reads env_file: .env, so the file is written on the runner from the values above.
+      - name: Write .env from GitHub secrets
+        run: |
+          for name in OPENAI_API_KEY PINECONE_API_KEY COPERNICUS_CLIENT_ID COPERNICUS_CLIENT_SECRET \
+                      LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_BASE_URL MODERATION FRONTEND_PORT \
+                      SPECIALIST_TIMEOUT_S TOOL_CACHE_TTL_S; do
+            printf '%s=%s\n' "$name" "${!name}"
+          done > .env
       - run: docker compose config --quiet
       - run: docker compose build
-      # Start the services that need no real credentials and wait for their health checks. This is the check that
-      # catches a service that builds but crashes at startup (for example fieldsat without its Copernicus keys).
-      # The backend and frontend are left out: the backend validates its Pinecone key at startup, so a placeholder fails.
+      # Start the services that need no real credentials and wait for their health checks. This catches a service
+      # that builds but crashes at startup (for example fieldsat without its Copernicus keys). The backend and
+      # frontend are left out: the backend validates its Pinecone key at startup, so a placeholder would fail.
       - name: Start fieldsat and market-mcp
-        run: |
-          printf '%s\n' \
-            'OPENAI_API_KEY=sk-ci-placeholder' \
-            'PINECONE_API_KEY=ci-placeholder' \
-            'COPERNICUS_CLIENT_ID=ci-placeholder' \
-            'COPERNICUS_CLIENT_SECRET=ci-placeholder' > .env
-          docker compose up -d --wait --wait-timeout 180 fieldsat market-mcp
+        run: docker compose up -d --wait --wait-timeout 180 fieldsat market-mcp
       - name: Show logs when the start fails
         if: failure()
         run: |
