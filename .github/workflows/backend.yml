@@ -83,6 +83,9 @@ jobs:
           PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY || 'unused' }}
           COPERNICUS_CLIENT_ID: ${{ secrets.COPERNICUS_CLIENT_ID }}
           COPERNICUS_CLIENT_SECRET: ${{ secrets.COPERNICUS_CLIENT_SECRET }}
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ vars.LANGFUSE_BASE_URL || 'https://cloud.langfuse.com' }}
           MODERATION: ${{ vars.MODERATION || 'true' }}
           FRONTEND_PORT: ${{ vars.FRONTEND_PORT || '7860' }}
           SPECIALIST_TIMEOUT_S: ${{ vars.SPECIALIST_TIMEOUT_S || '30' }}
