@@ -20,6 +20,7 @@ def build_orchestrator(
     store: BaseStore | None = None,
     guardrails=(),
     timeout_s: float | None = None,
+    market_agent=None,
 ):
     """Builds the orchestrator: the one agent the farmer talks to.
 
@@ -39,6 +40,8 @@ def build_orchestrator(
         store: Long-term memory shared by every thread. Holds each farmer's saved field.
         guardrails: Middleware that runs before the rest (Lesson 3): moderation, PII redaction, call limits.
         timeout_s: The longest one specialist may take, in seconds. None means no limit.
+        market_agent: Built by build_market_agent (Case 1). None when the market server is unavailable: the
+            orchestrator still has ask_market_agent, which then says that prices are unavailable.
 
     Returns:
         A compiled agent graph. Run it with `ainvoke`, a `thread_id` and a `FarmerContext`.
@@ -46,7 +49,14 @@ def build_orchestrator(
     tools = [
         *pick_tools(fieldsat.tools, "list_fields"),
         save_requirements,
-        *make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, advisory_agent, timeout_s),
+        *make_specialist_tools(
+            weather_agent,
+            farm_context_agent,
+            knowledge_agent,
+            advisory_agent,
+            market_agent=market_agent,
+            timeout_s=timeout_s,
+        ),
     ]
     return create_agent(
         model,
