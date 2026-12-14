@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # The FieldSat MCP server from Level 6 Lesson 3. Port 8001, because this app uses 8000.
     fieldsat_url: str = "http://127.0.0.1:8001/mcp"
 
+    # Extension Sprint, Case 1: the market MCP server (made-up rice prices). Port 8002. Optional: if it is down
+    # when the app starts, price questions are answered as "unavailable" and everything else works.
+    market_url: str = "http://127.0.0.1:8002/mcp"
+
     cors_origins: list[str] = ["http://localhost:3000"]
 
     # Langfuse tracing. Optional: with no keys the app runs without it.

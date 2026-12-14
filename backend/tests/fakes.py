@@ -11,7 +11,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import Field
 
-from agrivibe.core.mcp import FieldSat, load_fieldsat
+from agrivibe.core.mcp import FieldSat, Market, load_fieldsat, load_market
 
 
 class FakeVectorStore(InMemoryVectorStore):
@@ -178,3 +178,78 @@ def fake_fieldsat(calls: list | None = None, slow_seconds: float = SLOW_SECONDS)
 async def load_fake_fieldsat(calls: list | None = None, slow_seconds: float = SLOW_SECONDS) -> FieldSat:
     """The fake server's tools and instructions, read by the app's own load_fieldsat."""
     return await load_fieldsat(fake_fieldsat(calls, slow_seconds))
+
+
+# The market server's two tools with fixed numbers (Extension Sprint, Case 1). The names, the unit and the
+# label match market-mcp, so the app cannot tell the fake from the real one. The numbers are made up.
+MARKET_DATA_SOURCE = "made-up training data, not real market prices"
+MARKET_PRICES = {
+    ("Nadu", "2026-W45"): 118,
+    ("Nadu", "2026-W46"): 120,
+    ("Nadu", "2026-W47"): 119,
+    ("Nadu", "2026-W48"): 123,
+    ("Nadu", "2026-W49"): 126,
+    ("Nadu", "2026-W50"): 124,
+    ("Samba", "2026-W45"): 132,
+    ("Samba", "2026-W46"): 134,
+    ("Samba", "2026-W47"): 133,
+    ("Samba", "2026-W48"): 137,
+    ("Samba", "2026-W49"): 141,
+    ("Samba", "2026-W50"): 139,
+}
+MARKET_GUARANTEED = {"Nadu": 120, "Samba": 125}
+MARKET_WEEKS = {"latest": "2026-W50", "previous": "2026-W49"}
+FAKE_MARKET_INSTRUCTIONS = (
+    "Read-only rice prices in LKR/kg. Made-up training data. Weeks are ISO weeks, 2026-W45 to 2026-W50: "
+    "'latest' is 2026-W50 (this week) and 'previous' is 2026-W49 (last week)."
+)
+# Like FieldSat's SL-PADDY-SAT-FAIL: a variety whose source is down, so a test can show an outage.
+MARKET_OUTAGE_VARIETY = "Suwandel"
+
+
+def fake_market(calls: list | None = None) -> FastMCP:
+    """An in-memory stand-in for the market MCP server.
+
+    Pass a list as `calls` and every tool call appends (tool name, variety) to it, including failing ones.
+    """
+    calls = calls if calls is not None else []
+    mcp = FastMCP("Fake market", instructions=FAKE_MARKET_INSTRUCTIONS)
+
+    @mcp.tool
+    def get_market_price(variety: str, week: str = "latest") -> dict:
+        """Weekly market price of one rice variety in LKR per kg. The data is made up."""
+        calls.append(("get_market_price", variety))
+        if variety == MARKET_OUTAGE_VARIETY:
+            raise ToolError("MARKET_SOURCE_UNAVAILABLE: the price source is unavailable.")
+        iso_week = MARKET_WEEKS.get(week, week)
+        if (variety, iso_week) not in MARKET_PRICES:
+            raise ToolError(f"No price for {variety} in week {week}. Known varieties: Nadu, Samba.")
+        return {
+            "variety": variety,
+            "week": iso_week,
+            "price_lkr_per_kg": MARKET_PRICES[(variety, iso_week)],
+            "unit": "LKR/kg",
+            "data_source": MARKET_DATA_SOURCE,
+        }
+
+    @mcp.tool
+    def get_guaranteed_price(variety: str) -> dict:
+        """Government guaranteed price of one rice variety in LKR per kg. The data is made up."""
+        calls.append(("get_guaranteed_price", variety))
+        if variety not in MARKET_GUARANTEED:
+            raise ToolError(f"Unknown variety '{variety}'. Known varieties: Nadu, Samba.")
+        return {
+            "variety": variety,
+            "price_lkr_per_kg": MARKET_GUARANTEED[variety],
+            "unit": "LKR/kg",
+            "data_source": MARKET_DATA_SOURCE,
+        }
+
+    return mcp
+
+
+async def load_fake_market(calls: list | None = None) -> Market:
+    """The fake market's tools and instructions, read by the app's own load_market."""
+    market = await load_market(fake_market(calls))
+    assert market is not None
+    return market

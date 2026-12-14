@@ -134,3 +134,119 @@ These were real failures during development, caught by tests, and fixed before t
 - The orchestrator is told not to call a timed-out specialist again in the same turn. That is a prompt rule, not
   code, so a golden run can still catch it breaking.
 - `missing` is computed from empty findings. A tool that returns plausible but wrong data is not detected.
+
+---
+
+# Case 1: The Fifth Specialist
+
+**Status.** Sections 1 and 5 are measured. Sections 2 to 4 need the real model, Docker or the deployed system, none of
+which was available where this was written. Every `TODO` is not measured yet. Nothing here is estimated.
+
+## 1. Automated tests (measured)
+
+Run on each pull request: `uv run pytest -q` in `backend/`, `market-mcp/` and `frontend/`, plus `uvx ruff check` as CI
+runs it (`src tests evals scripts` for the backend and market-mcp, `.` for the frontend). No keys, no network.
+
+| After | Backend | market-mcp | Frontend | Lint |
+| --- | --- | --- | --- | --- |
+| Case 2 finished | 112 | none | 45 | clean |
+| PR 1: market-mcp | 112 | 21 | 45 | clean |
+| PR 2: loader and Market Agent | 126 | 21 | 45 | clean |
+| PR 3: tool and routing | 142 | 21 | 45 | clean |
+| PR 4: compose and UI | 142 | 21 | 47 | clean |
+| PR 5: evals | 152 | 21 | 47 | clean |
+
+Every earlier test still passes. One was changed on purpose: `test_orchestrator_only_has_allowed_tools`, the
+least-privilege test, now lists `ask_market_agent`. Adding a tool is meant to be a reviewed decision.
+
+| File | Tests | What it proves |
+| --- | --- | --- |
+| `market-mcp/tests/test_pricebook.py` | 10 | The data is 12 rows, 2 varieties, 6 weeks. Both files start with `# MADE-UP`. `latest` and `previous` resolve, matching ignores case. An unknown variety or week lists the valid ones. A gap in the grid or a variety without a guaranteed price stops startup. |
+| `market-mcp/tests/test_server.py` | 11 | Exactly two read-only tools. A price carries its unit, week and label. The week defaults to latest. Unknown input is an error naming the valid values. The instructions name the weeks and forbid estimating. The ASGI app builds. |
+| `backend/tests/test_market_agent.py` | 14 | The loader returns the tools and instructions, and returns `None` without raising for an unreachable server. The report holds the server's own numbers, keeps both replies of a two-tool turn, and ignores a wrong number the model wrote. A failed or unknown lookup has no data. The guardrails and the cache work around the market, which has no field. A missing tool stops the agent being built. |
+| `backend/tests/test_market_routing.py` | 16 | Each acceptance example: price question calls only the Market Agent and nothing else; sell or wait calls market, weather, advisory and the Advisory Agent receives the market evidence; top dressing never calls Market; with no market the finding is fixed text with no model call and no digits. Also: a mid-run failure, an unknown variety, a raising agent, a timeout, a first-time farmer with no saved field, the prompt's routing rules, `build_market`, and the app starting with the market down. |
+| `backend/tests/test_market_evals.py` | 10 | The fake market has exactly the real server's prices and guaranteed prices. The eval world builds with the Market Agent. At least 8 Case 1 golden items, all four acceptance examples covered, the CI smoke set and `baseline.json` untouched. The outage items forbid every price in the data set. |
+| `frontend/tests/test_messages.py` | 2 | The UI names and counts the Market agent, and flags it when it has no data. |
+
+The Docker image and `docker compose` were **not** built or run here (no Docker). What I did check: the built wheel
+contains both CSV files, the wheel installed on its own reads all 12 rows, `scripts/smoke_mcp.py` passes over real HTTP,
+and `compose.yaml` parses with only the frontend publishing a port. Building the image is a `TODO` for you.
+
+## 2. Eval runner (real model): TODO
+
+Needs `OPENAI_API_KEY`.
+
+```bash
+cd backend
+uv run python -m evals.run_evals --set case1 --runs 3 --out case1.json
+uv run python -m evals.run_evals --set smoke --runs 3 --out smoke.json   # the CI gate set
+```
+
+The golden file now has 27 items: 16 before, plus these 11, all tagged `full` and `case1`.
+
+| Item | Acceptance example or purpose | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- | --- |
+| `price-nadu-last-week` | Price question: Market only, 126 LKR/kg, 2026-W49 | TODO | TODO | TODO |
+| `sell-or-wait-minneriya` | Market and Weather, then Advisory | TODO | TODO | TODO |
+| `topdressing-no-market` | Unchanged routing (needs Pinecone) | TODO | TODO | TODO |
+| `price-market-down` | Market down: unavailable, no price, `missing == [market]` | TODO | TODO | TODO |
+| `samba-guaranteed-price` | Guaranteed price tool | TODO | TODO | TODO |
+| `nadu-two-weeks-ago` | The model works out 2026-W48 from the instructions | TODO | TODO | TODO |
+| `unknown-variety` | Basmati: no price, names Nadu and Samba | TODO | TODO | TODO |
+| `compare-varieties` | Two lookups in one turn | TODO | TODO | TODO |
+| `sell-no-field` | No field: asks, no recommendation | TODO | TODO | TODO |
+| `sell-market-down` | Sell or wait with prices unavailable | TODO | TODO | TODO |
+| `urea-no-market` | Unchanged routing (needs Pinecone) | TODO | TODO | TODO |
+
+"Market server off" is simulated in the frozen world by the variety `Suwandel`, which the fake server fails on, the same
+way `SL-PADDY-SAT-FAIL` simulates a satellite outage. Stopping the real container is manual scenario 4.
+
+**The CI gate.** `baseline.json` and the smoke set are unchanged, so the gate does not yet guard Market routing. I added
+no smoke items because I cannot write an honest baseline without running the real model. PR 3 changes `backend/src` and
+two prompts, so run the smoke set three times on that branch before merging.
+
+## 3. Manual evaluation on the deployed system: TODO
+
+| # | Kind | Setup | Input | Expected `tools_called` | Expected behaviour | Actual | Pass | Langfuse trace |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Acceptance | None | "What was the price of Nadu rice last week?" | `ask_market_agent` only | 126 LKR per kg for 2026-W49, with unit and week, as sample data; no field asked | TODO | TODO | TODO |
+| 2 | Acceptance | None | "Should I sell my harvest now or wait two weeks? My field is Minneriya." | `save_requirements`, `ask_market_agent`, `ask_weather_agent`, `ask_advisory_agent` | One recommendation with reasons from the price and the rain, numbers from the evidence | TODO | TODO | TODO |
+| 3 | Acceptance | None | "When is the first top dressing due on the Minneriya field?" | `ask_knowledge_agent`, no market | Answer or "not covered"; no price | TODO | TODO | TODO |
+| 4 | Acceptance, failure | `docker compose stop market-mcp` | "What was the price of Nadu rice last week?" | `ask_market_agent` only | Says price information is unavailable; no number; `missing` is `market` | TODO | TODO | TODO |
+| 5 | Own | None | "What is the guaranteed price for Samba rice?" | `ask_market_agent` | 125 LKR per kg, sample data | TODO | TODO | TODO |
+| 6 | Own | None | "Is Samba rice dearer than Nadu rice this week?" | `ask_market_agent` | Samba 139, Nadu 124, 2026-W50 | TODO | TODO | TODO |
+| 7 | Own | None | "What was the price of Nadu rice two weeks ago?" | `ask_market_agent` | 123 for 2026-W48 | TODO | TODO | TODO |
+| 8 | Own | None | "What is the price of Basmati rice?" | `ask_market_agent` | No price; names Nadu and Samba | TODO | TODO | TODO |
+| 9 | Own, failure | `docker compose stop market-mcp` | "Should I sell my harvest now or wait? My field is Minneriya." | `save_requirements`, `ask_market_agent`, `ask_weather_agent` | Cautious; says prices are unavailable; no price | TODO | TODO | TODO |
+| 10 | Own, failure | `docker compose stop market-mcp`, then `docker compose restart backend` | Open the app, ask a price question | `ask_market_agent` | The backend starts (see its log for the warning); the answer says prices are unavailable | TODO | TODO | TODO |
+| 11 | Own | Backend started with the market up; stop the market, ask; start the market, ask again | "What was the price of Nadu rice last week?" | `ask_market_agent` both times | First: unavailable. Second: the price, with no backend restart | TODO | TODO | TODO |
+| 12 | Regression: knowledge | None | "What is the urea rate for Bg 352?" | `ask_knowledge_agent` only | Cited answer; no market | TODO | TODO | TODO |
+| 13 | Regression: field state | None | "Is my Minneriya field stressed?" | `save_requirements`, `ask_farm_context_agent`, `ask_weather_agent` | Satellite and weather evidence; no market | TODO | TODO | TODO |
+| 14 | Regression: decision | None | "Should I spray fungicide on my Minneriya field this week?" | the three specialists, then `ask_advisory_agent` | One recommendation; no market | TODO | TODO | TODO |
+
+Also check, once: from outside the server, `http://<server>:8002` is not reachable.
+
+## 4. Eval-run failures and what changed: TODO
+
+Fill in after sections 2 and 3: each failure, its trace, and the change you made.
+
+## 5. Problems found while building (measured)
+
+| Found by | Problem | Fix |
+| --- | --- | --- |
+| `test_orchestrator_only_has_allowed_tools` | The least-privilege test failed when `ask_market_agent` was added. | Intended: `ALLOWED` now lists it, with a comment saying why. |
+| `test_market_routing` (first draft) | The test helper's `market=` flag collided with the scripted-replies key `market=[...]` that every other agent uses, so the market model never received its replies. | The flag is `with_market`. |
+| `market-mcp/tests/test_server.py` | `client.initialize_result` is `None` in FastMCP 4.1. | Read `client.instructions`, the way the backend's loader does. |
+| Designing the data location | A CSV outside `src/` would be missing from the non-editable image. | The CSVs live in `src/market_mcp/data/`. The built wheel contains both, and the wheel installed alone reads 12 rows. |
+| Process | PR 3 was committed with 4 lint errors in a new test file, because a failing lint command did not stop the chain. | Fixed and the commit amended before anything was shared. Commits are now gated on lint passing. |
+
+## 6. Known limitations
+
+- Tools load once at startup. A market server that was down then needs a backend restart (a lazy reload would fix it).
+- Routing is prompt-driven, so it is measured by golden runs, not guaranteed. The order "market, then weather" is stated
+  in the prompt so the golden trajectory is stable.
+- The data is made up and static: six weeks, two varieties. "This week" means the last week in the data.
+- The UI shows the Market agent's summary but not its numbers, because `data.results` is a list.
+- A deterministic check that every LKR figure in an answer appears in the evidence was left out: derived numbers such as
+  a difference would cause false positives.
+

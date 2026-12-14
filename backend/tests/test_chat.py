@@ -7,6 +7,7 @@ from langgraph.store.memory import InMemoryStore
 from agrivibe.agents.advisory import build_advisory_agent
 from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
+from agrivibe.agents.market import build_market_agent
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.weather import build_weather_agent
 from agrivibe.core.guardrails import advisory_guardrails, orchestrator_guardrails, specialist_guardrails
@@ -14,7 +15,7 @@ from agrivibe.dependencies import get_chat_service
 from agrivibe.main import app
 from agrivibe.service.chatting import ChatService
 from tests.conftest import upload
-from tests.fakes import ScriptedChatModel, load_fake_fieldsat
+from tests.fakes import ScriptedChatModel, load_fake_fieldsat, load_fake_market
 
 MINNERIYA = "SL-PADDY-MINNERIYA"
 REQUIREMENTS = {"field_id": MINNERIYA, "crop": "paddy", "problem": "is the field stressed", "timeframe": "now"}
@@ -27,23 +28,40 @@ def calls(*tool_calls):
     )
 
 
-def use_orchestrator(vector_store, settings=None, moderate=None, timeout_s=None, cache=None, fieldsat_calls=None, **replies):
+def use_orchestrator(
+    vector_store,
+    settings=None,
+    moderate=None,
+    timeout_s=None,
+    cache=None,
+    fieldsat_calls=None,
+    with_market=False,
+    market_calls=None,
+    **replies,
+):
     """Builds the real agents, each with a scripted model, and puts them behind POST /chat.
 
     Pass `settings` to add the guardrails those settings ask for (Lesson 3), `moderate`
     to stand in for the moderation model, `timeout_s` to limit each specialist, and `cache` to put a
     ToolCache around the FieldSat calls (Case 2). `fieldsat_calls` is a list that collects every call the
-    fake FieldSat really receives.
+    fake FieldSat really receives. `with_market=True` starts the fake market server and gives the orchestrator a
+    Market Agent (Case 1); without it the market is unavailable, as when the real server is down.
+    `market_calls` collects the calls that server really receives.
 
     Returns the orchestrator and the scripted models by name, so a test can read what
     each model was sent.
     """
-    names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory"]
+    names = ["orchestrator", "weather", "farm_context", "knowledge", "advisory", "market"]
     models = {name: ScriptedChatModel(replies=list(replies.get(name, []))) for name in names}
     # fieldsat = asyncio.run(load_fake_fieldsat())
     # specialist_guards = specialist_guardrails(settings) if settings else []
     fieldsat = asyncio.run(load_fake_fieldsat(fieldsat_calls))
     specialist_guards = specialist_guardrails(settings, cache) if settings else ([cache] if cache is not None else [])
+    market_agent = (
+        build_market_agent(models["market"], asyncio.run(load_fake_market(market_calls)), specialist_guards)
+        if with_market
+        else None
+    )
     agent = build_orchestrator(
         models["orchestrator"],
         fieldsat,
@@ -54,6 +72,7 @@ def use_orchestrator(vector_store, settings=None, moderate=None, timeout_s=None,
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         timeout_s=timeout_s,
+        market_agent=market_agent,
         guardrails=orchestrator_guardrails(settings, moderate) if settings else [],
     )
     service = ChatService(agent)

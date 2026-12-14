@@ -1,0 +1,14 @@
+# MADE-UP training data, not real market prices. Two varieties, six ISO weeks, LKR per kg.
+variety,week,price_lkr_per_kg
+Nadu,2026-W45,118
+Nadu,2026-W46,120
+Nadu,2026-W47,119
+Nadu,2026-W48,123
+Nadu,2026-W49,126
+Nadu,2026-W50,124
+Samba,2026-W45,132
+Samba,2026-W46,134
+Samba,2026-W47,133
+Samba,2026-W48,137
+Samba,2026-W49,141
+Samba,2026-W50,139

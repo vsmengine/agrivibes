@@ -6,9 +6,9 @@ memory.py): they read the saved requirements into the specialist's task and writ
 specialist's report to the findings.
 """
 
+import asyncio
 import json
 import logging
-import asyncio
 
 from langchain.messages import ToolMessage
 from langchain.tools import BaseTool, ToolRuntime, tool
@@ -43,6 +43,11 @@ def as_text(finding: Finding) -> str:
 def failed(error: Exception) -> Finding:
     """The finding for a specialist that raised, so one broken specialist does not end the whole answer."""
     return Finding(summary=f"This agent failed and returned nothing ({error}).", data={})
+
+
+def prices_unavailable() -> Finding:
+    """The finding when there is no market server to ask. Fixed text, so no model can invent a price (Case 1)."""
+    return Finding(summary="Price information is unavailable right now. No price can be given.", data={})
 
 
 def save_finding(name: str, finding: Finding, runtime: ToolRuntime) -> Command:
@@ -87,7 +92,9 @@ def save_requirements(
     })
 
 
-def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, advisory_agent, timeout_s) -> list[BaseTool]:
+def make_specialist_tools(
+    weather_agent, farm_context_agent, knowledge_agent, advisory_agent, *, market_agent=None, timeout_s=None
+) -> list[BaseTool]:
     """Wraps each specialist agent as a tool for the orchestrator.
 
     The docstrings below are what the orchestrator reads when it decides whom to call.
@@ -195,6 +202,34 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             finding = failed(error)
         return save_finding("knowledge", finding, runtime)
 
+    @tool(parse_docstring=True)
+    async def ask_market_agent(task: str, runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> Command:
+        """Ask the Market Agent for rice prices: the market price of a variety (Nadu or Samba) in a week, and the government guaranteed price.
+
+        Use it for price questions, and for deciding whether to sell now or wait. It needs no field, so do
+        not save requirements for a price question. The prices are sample data.
+
+        Args:
+            task: What you need, for example "Market price of Nadu last week" or "Samba price this week and
+                the guaranteed price".
+        """
+        if market_agent is None:
+            return save_finding("market", prices_unavailable(), runtime)
+        try:
+            result = await asyncio.wait_for(
+                market_agent.ainvoke({"messages": [{"role": "user", "content": task}]}), timeout=timeout_s
+            )
+            report = result["structured_response"]  # a MarketReport
+            finding = Finding(summary=report.summary, data=report.data or {})
+        except TimeoutError:
+            logger.warning("%s timed out after %ss", market_agent.name, timeout_s)
+            record("specialist_timeout", "market")
+            finding = timed_out("market", timeout_s)
+        except Exception as error:
+            logger.exception("%s failed", market_agent.name)
+            finding = failed(error)
+        return save_finding("market", finding, runtime)
+
     # return_direct: the Advisory Agent's answer is the reply. The orchestrator does not reword it.
     @tool(parse_docstring=True, return_direct=True)
     async def ask_advisory_agent(decision: str, runtime: ToolRuntime[FarmerContext, AgriVibeState]) -> str:
@@ -231,4 +266,4 @@ def make_specialist_tools(weather_agent, farm_context_agent, knowledge_agent, ad
             record("specialist_failed", "advisory")
             return failed(error)["summary"]
 
-    return [ask_weather_agent, ask_farm_context_agent, ask_knowledge_agent, ask_advisory_agent]
+    return [ask_weather_agent, ask_farm_context_agent, ask_knowledge_agent, ask_market_agent, ask_advisory_agent]

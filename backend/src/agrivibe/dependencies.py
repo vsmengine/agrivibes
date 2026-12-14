@@ -4,6 +4,7 @@ Everything is created once and reused (lru_cache). Tests replace these
 functions with fakes through app.dependency_overrides.
 """
 
+import logging
 from functools import lru_cache
 
 from fastapi import Request
@@ -18,6 +19,8 @@ from agrivibe.agents.farm_context import build_farm_context_agent
 from agrivibe.agents.farm_context.prompts import SYSTEM_PROMPT as FARM_PROMPT
 from agrivibe.agents.fieldoracle import build_fieldoracle_agent
 from agrivibe.agents.fieldoracle.prompts import SYSTEM_PROMPT as KNOWLEDGE_PROMPT
+from agrivibe.agents.market import build_market_agent
+from agrivibe.agents.market.prompts import SYSTEM_PROMPT as MARKET_PROMPT
 from agrivibe.agents.orchestrator import build_orchestrator
 from agrivibe.agents.orchestrator.prompts import SYSTEM_PROMPT as ORCHESTRATOR_PROMPT
 from agrivibe.agents.weather import build_weather_agent
@@ -31,13 +34,15 @@ from agrivibe.core.guardrails import (
     specialist_guardrails,
 )
 from agrivibe.core.llm import create_chat_model
-from agrivibe.core.mcp import FieldSat
+from agrivibe.core.mcp import FieldSat, Market
 from agrivibe.core.reranker import Reranker
 from agrivibe.core.tracing import Observability, create_observability, create_tracer, prompt_tracing
 from agrivibe.db.vectorstore import create_vector_store
 from agrivibe.service.answering import AnswerService
 from agrivibe.service.chatting import ChatService
 from agrivibe.service.knowledge import KnowledgeService
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache
@@ -97,7 +102,24 @@ def get_answer_service() -> AnswerService:
     return AnswerService(rag_agent, get_tracer())
 
 
-def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
+def build_market(settings: Settings, model, market: Market | None, guards):
+    """Builds the Market Agent, or returns None when there is no market server (Extension Sprint, Case 1).
+
+    The market is optional: no server, or a server without the two price tools, must not stop the app.
+    The orchestrator then answers price questions as "unavailable".
+    """
+    if market is None:
+        return None
+    try:
+        return build_market_agent(
+            model, market, [*guards, *prompt_tracing(settings, "agrivibe-market", market.prompt(MARKET_PROMPT))]
+        )
+    except KeyError as error:
+        logger.error("The market server has no tool %s, so price questions will be answered as unavailable.", error)
+        return None
+
+
+def build_chat_service(settings: Settings, fieldsat: FieldSat, market: Market | None = None) -> ChatService:
     """Builds the specialists and the orchestrator that calls them.
 
     Called once, from the lifespan in main.py: the FieldSat tools are only known after
@@ -106,6 +128,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
     Args:
         settings: Application settings.
         fieldsat: The tools and instructions loaded from the FieldSat MCP server.
+        market: The tools and instructions loaded from the market MCP server, or None if it was unreachable.
 
     Returns:
         The service behind POST /chat.
@@ -127,6 +150,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         model, get_vector_store(), k=settings.search_k, reranker=get_reranker(),
         middleware=prompt_tracing(settings, "agrivibe-knowledge", KNOWLEDGE_PROMPT),
     )
+    market_agent = build_market(settings, model, market, specialist_guards)
     advisory_agent = build_advisory_agent(
         model, [*advisory_guardrails(settings), *prompt_tracing(settings, "agrivibe-advisory", ADVISORY_PROMPT)]
     )
@@ -142,6 +166,7 @@ def build_chat_service(settings: Settings, fieldsat: FieldSat) -> ChatService:
         checkpointer=InMemorySaver(),
         store=InMemoryStore(),
         timeout_s=settings.specialist_timeout_s,
+        market_agent=market_agent,
         guardrails=[*orchestrator_guardrails(
             settings,
             openai_moderation(settings.openai_api_key.get_secret_value(), settings.moderation_model)

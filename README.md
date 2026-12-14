@@ -17,6 +17,12 @@ uv run fieldsat --transport http --port 8001
 ```
 
 ```bash
+cd market-mcp          # made-up rice prices (optional: without it, price questions are answered as unavailable)
+uv sync
+uv run python -m market_mcp --transport http --port 8002
+```
+
+```bash
 cd backend
 uv sync
 cp .env.example .env
@@ -37,7 +43,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The app runs at http://localhost:7860.
+The app runs at http://localhost:7860. Only the frontend is published; the backend, FieldSat and market-mcp are reachable inside the Compose network only.
 
 ## Tests
 
@@ -45,4 +51,5 @@ The app runs at http://localhost:7860.
 cd backend && uv run pytest
 cd frontend && uv run pytest
 cd fieldsat && uv run pytest
+cd market-mcp && uv run pytest
 ```
