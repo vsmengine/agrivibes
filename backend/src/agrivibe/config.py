@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -60,3 +60,6 @@ class Settings(BaseSettings):
 
     # Lesson 3: the LLM-as-judge used by evals/ and post-deployment evaluation. Pin it; change it on purpose.
     judge_model: str = "openai:gpt-5.6-luna"
+
+    specialist_timeout_s: float = Field(default=30, gt=0, le=120)
+    tool_cache_ttl_s: int = Field(default=300, ge=0, le=3600)

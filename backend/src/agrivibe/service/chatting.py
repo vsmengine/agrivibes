@@ -9,6 +9,10 @@ from agrivibe.core.tracing import Observability, run_config
 from agrivibe.models.chat import ChatResponse
 from agrivibe.service.answering import current_turn
 
+ADVISORY_FAILURES = {
+    "specialist_timeout",
+    "specialist_failed"
+}
 
 def tools_called(messages: list[BaseMessage]) -> list[str]:
     """Lists the tools the orchestrator called, in order.
@@ -22,6 +26,25 @@ def tools_called(messages: list[BaseMessage]) -> list[str]:
     """
     return [call["name"] for message in messages if isinstance(message, AIMessage) for call in message.tool_calls]
 
+def missing_specialists(findings: dict, events: list[tuple[str, str]]) -> list[str]:
+    """Names the specialists that were asked but gave the farmer no evidence.
+
+    A specialist that failed, timed out or could not run leaves a finding with empty data. That one
+    rule covers them all, so a new kind of failure needs no change here. A specialist that searched and
+    found nothing (knowledge: "not covered") still has data, so it is not missing.
+
+    The Advisory Agent has no finding: its answer is the reply. Its failures are events instead.
+
+    Args:
+        findings: The turn's findings, by specialist name.
+        events: The turn's guardrail events, as (name, detail) pairs.
+
+    Returns:
+        The names, sorted, so the same failure always reads the same.
+    """
+    names = {name for name, finding in findings.items() if not finding["data"]}
+    names |= {detail for name, detail in events if name in ADVISORY_FAILURES and detail == "advisory"}
+    return sorted(names)
 
 class ChatService:
     """Runs the farmer's messages through the orchestrator."""
@@ -71,6 +94,7 @@ class ChatService:
         )
         if self.observability is not None and trace_id is not None:
             self.observability.record_events(trace_id, events)
+        findings = result.get("findings") or {}
         return ChatResponse(
             message=message,
             user_id=user_id,
@@ -78,7 +102,8 @@ class ChatService:
             answer=result["messages"][-1].text,
             tools_called=tools_called(current_turn(result["messages"])),
             requirements=result.get("requirements"),
-            findings=result.get("findings") or {},
+            findings=findings,
+            missing=missing_specialists(findings, events),
             trace_id=trace_id,
             guardrails=sorted({name for name, _ in events}),
         )

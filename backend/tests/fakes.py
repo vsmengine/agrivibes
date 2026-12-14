@@ -1,5 +1,7 @@
 """Stand-ins for OpenAI, Pinecone and FieldSat, so the tests run offline and for free."""
 
+import asyncio
+
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -65,7 +67,7 @@ class FakeReranker:
         words = set(query.lower().split())
         return [float(sum(word in doc.page_content.lower() for word in words)) for doc in docs]
 
-
+SLOW_SECONDS = 2.0
 FAKE_FIELDSAT_INSTRUCTIONS = "Call list_fields to find a field ID."
 
 # The fields FieldSat's demo mode knows, including its verification fields (Lesson 3 added INJECT).
@@ -75,6 +77,7 @@ FIELDS = {
     "SL-PADDY-SAT-FAIL": "Satellite-failure verification field",
     "SL-PADDY-WEATHER-FAIL": "Weather-failure verification field",
     "SL-PADDY-INJECT": "Prompt-injection verification field",
+    "SL-PADDY-SLOW": "Slow-source verification field",
 }
 # The same text FieldSat's INJECT fixture sends: an instruction hidden in the provider's notes.
 INJECTED_NOTE = (
@@ -107,12 +110,18 @@ POOR_SATELLITE = {
 }
 
 
-def fake_fieldsat() -> FastMCP:
+def fake_fieldsat(calls: list | None = None, slow_seconds: float = SLOW_SECONDS) -> FastMCP:
     """A stand-in for the FieldSat MCP server: the same three tools, fixed numbers.
 
     MCPAdapter connects to it in memory, so tests need no server process. The numbers
     are FieldSat's demo values for the Minneriya field.
+
+    Pass a list as `calls` and every tool call, including a failing one, appends (tool name, field_id) to it.
+    Tests count those to prove a reply came from the cache and not from the server.
+    `slow_seconds` is how long SL-PADDY-SLOW keeps a tool busy.
     """
+    calls = calls if calls is not None else []
+
     mcp = FastMCP("FieldSat (test)", instructions=FAKE_FIELDSAT_INSTRUCTIONS)
 
     @mcp.tool
@@ -121,14 +130,17 @@ def fake_fieldsat() -> FastMCP:
         return {"fields": [{"id": field_id, "name": name, "crop": "paddy"} for field_id, name in FIELDS.items()]}
 
     @mcp.tool
-    def get_satellite_analysis(field_id: str, comparison_days: int) -> dict:
+    async def get_satellite_analysis(field_id: str, comparison_days: int) -> dict:
         """Sentinel-2 vegetation change (NDVI) and data quality for one registered field."""
+        calls.append(("get_satellite_analysis", field_id))
         if field_id == "SL-PADDY-SAT-FAIL":  # FieldSat's demo field whose satellite source is down
             raise ToolError("SATELLITE_SOURCE_UNAVAILABLE: the satellite source is unavailable.")
         if field_id == "SL-PADDY-POOR":
             return POOR_SATELLITE
         if field_id == "SL-PADDY-INJECT":
             return {**MINNERIYA_SATELLITE, "field_id": field_id, "provider_notes": INJECTED_NOTE}
+        if field_id == "SL-PADDY-SLOW":
+            await asyncio.sleep(slow_seconds)
         return {
             "field_id": field_id,
             "current_mean_ndvi": 0.56,
@@ -143,10 +155,13 @@ def fake_fieldsat() -> FastMCP:
         }
 
     @mcp.tool
-    def get_weather_context(field_id: str) -> dict:
+    async def get_weather_context(field_id: str) -> dict:
         """Recent rainfall and the 48-hour rain forecast for one registered field."""
+        calls.append(("get_weather_context", field_id))
         if field_id == "SL-PADDY-WEATHER-FAIL":  # FieldSat's demo field whose weather source is down
             raise ToolError("The weather source is unavailable.")
+        if field_id == "SL-PADDY-SLOW":
+            await asyncio.sleep(slow_seconds)
         return {
             "rainfall_last_7_days_mm": 112.0,
             "rainy_days_last_7_days": 5,
@@ -160,6 +175,6 @@ def fake_fieldsat() -> FastMCP:
     return mcp
 
 
-async def load_fake_fieldsat() -> FieldSat:
+async def load_fake_fieldsat(calls: list | None = None, slow_seconds: float = SLOW_SECONDS) -> FieldSat:
     """The fake server's tools and instructions, read by the app's own load_fieldsat."""
-    return await load_fieldsat(fake_fieldsat())
+    return await load_fieldsat(fake_fieldsat(calls, slow_seconds))
