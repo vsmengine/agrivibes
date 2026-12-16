@@ -267,6 +267,8 @@ class FixtureWeatherProvider:
             raise SourceUnavailableError(
                 "weather", "the verification fixture simulates a provider timeout"
             )
+        if _PROFILE_BY_FIELD_ID.get(field.id) == "slow":
+            await asyncio.sleep(SLOW_FIELD_DELAY_SECONDS)
         return CANONICAL_WEATHER
 
 
